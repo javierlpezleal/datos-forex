@@ -1,0 +1,60 @@
+name: datos-h1-historico
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 6 * * 0'   # cada domingo, actualiza hasta la semana anterior
+  push:
+    paths: ['.github/workflows/h1.yml']
+permissions:
+  contents: write
+jobs:
+  descargar:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        inst: [eurusd, gbpusd, usdjpy, audusd, usdcad, usdchf, nzdusd, eurjpy, gbpjpy, eurgbp,
+               audnzd, audcad, nzdcad, euraud, gbpaud, eurnzd, eurcad, gbpcad, eurchf, audjpy,
+               xauusd, xagusd, usatechidxusd, usa500idxusd, usa30idxusd, deuidxeur, gbridxgbp,
+               brentcmdusd, lightcmdusd, btcusd]
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Descargar H1 bid y ask (desde el inicio disponible)
+        run: |
+          mkdir -p h1
+          for side in bid ask; do
+            ok=0
+            # si el instrumento no tiene datos tan antiguos, prueba con años posteriores
+            for y in 2003 2005 2007 2008 2010 2012 2014 2016 2018; do
+              if npx -y dukascopy-node -i ${{ matrix.inst }} -from $y-01-01 -to now -t h1 -p $side -v -f csv -dir h1 -fn ${{ matrix.inst }}_H1_$side -r 3 -fr; then
+                ok=1; echo "${{ matrix.inst }} $side desde $y"; break
+              fi
+            done
+            [ $ok = 1 ] || echo "FALLO ${{ matrix.inst }} $side"
+          done
+          gzip -f h1/*.csv || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.inst }}
+          path: h1/
+  guardar:
+    needs: descargar
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: h1
+          merge-multiple: true
+      - name: Guardar
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add h1
+          git commit -m "Datos H1 historico bid/ask" || echo "sin cambios"
+          git pull --rebase
+          git push
